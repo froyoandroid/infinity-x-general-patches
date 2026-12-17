@@ -1,0 +1,149 @@
+From 0a107f7856dc09d566d936e4906d0b54fcdd84f3 Mon Sep 17 00:00:00 2001
+From: akifakif32 <mhmtkfdrn@gmail.com>
+Date: Fri, 18 Dec 2026 00:42:24 +0300
+Subject: [PATCH] SystemUI: Pause the falsing proximity sensor during assistant
+ sessions
+
+An ultrasonic proximity sensor takes the microphone from the hotword
+capture, so an assistant woken with the screen off heard nothing after
+the hotword. Pause the sensor while an assistant session is shown.
+
+Assisted-by: LLM
+---
+ .../classifier/FalsingCollectorImpl.java      | 50 ++++++++++++++++++-
+ 1 file changed, 48 insertions(+), 2 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/classifier/FalsingCollectorImpl.java b/packages/SystemUI/src/com/android/systemui/classifier/FalsingCollectorImpl.java
+index d408a24..55a0012 100644
+--- a/packages/SystemUI/src/com/android/systemui/classifier/FalsingCollectorImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/classifier/FalsingCollectorImpl.java
+@@ -20,6 +20,7 @@ import static com.android.systemui.dock.DockManager.DockEventListener;
+ 
+ import android.hardware.SensorManager;
+ import android.hardware.biometrics.BiometricSourceType;
++import android.os.Bundle;
+ import android.util.Log;
+ import android.view.InputDevice;
+ import android.view.KeyEvent;
+@@ -27,6 +28,8 @@ import android.view.MotionEvent;
+ 
+ import androidx.annotation.VisibleForTesting;
+ 
++import com.android.internal.app.AssistUtils;
++import com.android.internal.app.IVoiceInteractionSessionListener;
+ import com.android.keyguard.KeyguardUpdateMonitor;
+ import com.android.keyguard.KeyguardUpdateMonitorCallback;
+ import com.android.systemui.Flags;
+@@ -94,6 +97,7 @@ class FalsingCollectorImpl implements FalsingCollector {
+     private final Lazy<CommunalSceneInteractor> mCommunalSceneInteractorLazy;
+     private final BatteryController mBatteryController;
+     private final DockManager mDockManager;
++    private final AssistUtils mAssistUtils;
+     private final DelayableExecutor mMainExecutor;
+     private final JavaAdapter mJavaAdapter;
+     private final SystemClock mSystemClock;
+@@ -106,6 +110,7 @@ class FalsingCollectorImpl implements FalsingCollector {
+     private boolean mShowingAod;
+     private boolean mShowingCommunalHub;
+     private boolean mScreenOn;
++    private boolean mVoiceSessionShown;
+     private boolean mSessionStarted;
+     private MotionEvent mPendingDownEvent;
+     private boolean mAvoidGesture;
+@@ -148,7 +153,7 @@ class FalsingCollectorImpl implements FalsingCollector {
+     private final BatteryStateChangeCallback mBatteryListener = new BatteryStateChangeCallback() {
+         @Override
+         public void onWirelessChargingChanged(boolean isWirelessCharging) {
+-            if (isWirelessCharging || mDockManager.isDocked()) {
++            if (isWirelessCharging || mDockManager.isDocked() || mVoiceSessionShown) {
+                 mProximitySensor.pause();
+             } else {
+                 mProximitySensor.resume();
+@@ -159,7 +164,8 @@ class FalsingCollectorImpl implements FalsingCollector {
+     private final DockEventListener mDockEventListener = new DockEventListener() {
+         @Override
+         public void onEvent(int event) {
+-            if (event == DockManager.STATE_NONE && !mBatteryController.isWirelessCharging()) {
++            if (event == DockManager.STATE_NONE && !mBatteryController.isWirelessCharging()
++                    && !mVoiceSessionShown) {
+                 mProximitySensor.resume();
+             } else {
+                 mProximitySensor.pause();
+@@ -167,6 +173,34 @@ class FalsingCollectorImpl implements FalsingCollector {
+         }
+     };
+ 
++    // An ultrasonic proximity sensor takes the microphone from the hotword capture of an
++    // assistant woken with the screen off, which then hears nothing. Keep the proximity sensor
++    // paused while an assistant session is shown.
++    private final IVoiceInteractionSessionListener mVoiceSessionListener =
++            new IVoiceInteractionSessionListener.Stub() {
++                @Override
++                public void onVoiceSessionShown() {
++                    mMainExecutor.execute(() -> setVoiceSessionShown(true));
++                }
++
++                @Override
++                public void onVoiceSessionHidden() {
++                    mMainExecutor.execute(() -> setVoiceSessionShown(false));
++                }
++
++                @Override
++                public void onVoiceSessionWindowVisibilityChanged(boolean visible) {
++                }
++
++                @Override
++                public void onSetUiHints(Bundle hints) {
++                }
++
++                @Override
++                public void onSetInvocationEffectEnabled(boolean enabled) {
++                }
++            };
++
+     @Inject
+     FalsingCollectorImpl(
+             FalsingDataProvider falsingDataProvider,
+@@ -179,6 +213,7 @@ class FalsingCollectorImpl implements FalsingCollector {
+             Lazy<ShadeInteractor> shadeInteractorLazy,
+             BatteryController batteryController,
+             DockManager dockManager,
++            AssistUtils assistUtils,
+             @Main DelayableExecutor mainExecutor,
+             JavaAdapter javaAdapter,
+             SystemClock systemClock,
+@@ -198,6 +233,7 @@ class FalsingCollectorImpl implements FalsingCollector {
+         mShadeInteractorLazy = shadeInteractorLazy;
+         mBatteryController = batteryController;
+         mDockManager = dockManager;
++        mAssistUtils = assistUtils;
+         mMainExecutor = mainExecutor;
+         mJavaAdapter = javaAdapter;
+         mSystemClock = systemClock;
+@@ -252,6 +288,7 @@ class FalsingCollectorImpl implements FalsingCollector {
+ 
+         mBatteryController.addCallback(mBatteryListener);
+         mDockManager.addListener(mDockEventListener);
++        mAssistUtils.registerVoiceInteractionSessionListener(mVoiceSessionListener);
+     }
+ 
+     private void deviceUnlockSourceChanged(DeviceUnlockStatus deviceUnlockStatus) {
+@@ -519,6 +556,15 @@ class FalsingCollectorImpl implements FalsingCollector {
+         mProximitySensor.unregister(mSensorEventListener);
+     }
+ 
++    private void setVoiceSessionShown(boolean shown) {
++        mVoiceSessionShown = shown;
++        if (shown) {
++            mProximitySensor.pause();
++        } else if (!mBatteryController.isWirelessCharging() && !mDockManager.isDocked()) {
++            mProximitySensor.resume();
++        }
++    }
++
+     private void onProximityEvent(ThresholdSensorEvent proximityEvent) {
+         // TODO: some of these classifiers might allow us to abort early, meaning we don't have to
+         // make these calls.
+-- 
+2.48.1
+
