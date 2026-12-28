@@ -1,0 +1,119 @@
+From df0144ee3d0eccef92ced865f3c8c9002eb65320 Mon Sep 17 00:00:00 2001
+From: akifakif32 <mhmtkfdrn@gmail.com>
+Date: Sat, 19 Dec 2026 22:20:00 +0300
+Subject: [PATCH] InCallService: Scale the call volume to the gain levels
+
+AudioService counts the call volume in the steps of Bluetooth SCO now, 1
+to 15. The service cut everything above the HAL's steps to the loudest
+level, so the volume keys did nothing at the top. Scale it instead.
+
+The HAL keeps one level for all devices, so the earpiece took over the
+speaker's. Set the level again when the device changes.
+
+Assisted-by: LLM
+---
+ .../incallservice/CallStateListener.java      |  3 ++-
+ .../mediatek/incallservice/GainUtils.java     | 19 +++++++++++++++++++
+ .../incallservice/VolumeChangeReceiver.java   | 10 +++++++++-
+ .../incallservice/VolumeChangeService.java    |  6 ++++--
+ 4 files changed, 34 insertions(+), 4 deletions(-)
+
+diff --git a/packages/InCallService/src/org/lineageos/mediatek/incallservice/CallStateListener.java b/packages/InCallService/src/org/lineageos/mediatek/incallservice/CallStateListener.java
+index 5c42a91..a26261b 100644
+--- a/packages/InCallService/src/org/lineageos/mediatek/incallservice/CallStateListener.java
++++ b/packages/InCallService/src/org/lineageos/mediatek/incallservice/CallStateListener.java
+@@ -25,7 +25,8 @@ public class CallStateListener extends TelephonyCallback implements TelephonyCal
+     public void onCallStateChanged(int state) {
+         if (state == TelephonyManager.CALL_STATE_OFFHOOK || state == TelephonyManager.CALL_STATE_RINGING) {
+             Log.d(LOG_TAG, "CallStateListener: CALL_STATE_OFFHOOK, setting gain.");
+-            GainUtils.setGainLevel(mAudioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL));
++            GainUtils.setGainLevel(GainUtils.getGainIndex(mAudioManager,
++                    mAudioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL)));
+         }
+     }
+ }
+diff --git a/packages/InCallService/src/org/lineageos/mediatek/incallservice/GainUtils.java b/packages/InCallService/src/org/lineageos/mediatek/incallservice/GainUtils.java
+index 2cafcaa..e73353a 100644
+--- a/packages/InCallService/src/org/lineageos/mediatek/incallservice/GainUtils.java
++++ b/packages/InCallService/src/org/lineageos/mediatek/incallservice/GainUtils.java
+@@ -8,6 +8,7 @@ package org.lineageos.mediatek.incallservice;
+ 
+ import android.media.AudioSystem;
+ import android.media.AudioDeviceInfo;
++import android.media.AudioManager;
+ import android.os.SystemProperties;
+ import android.util.Log;
+ 
+@@ -15,6 +16,24 @@ public class GainUtils {
+     public static final String LOG_TAG = "MtkInCallService";
+     public static final int volSteps = SystemProperties.getInt("ro.config.vc_call_vol_steps", 7);
+ 
++    /**
++     * Converts a call volume to a gain level. AudioService counts the call volume
++     * in the steps of Bluetooth SCO for every device, which can be more steps than
++     * the HAL has.
++     * @param audioManager The audio manager to get the volume range from.
++     * @param volumeIndex The call volume to convert.
++     * @return The gain level.
++     */
++    public static int getGainIndex(AudioManager audioManager, int volumeIndex) {
++        int min = audioManager.getStreamMinVolume(AudioManager.STREAM_VOICE_CALL);
++        int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL);
++
++        if (max <= volSteps || volumeIndex <= min)
++            return volumeIndex;
++
++        return min + Math.round((float) (volumeIndex - min) * (volSteps - min) / (max - min));
++    }
++
+     /**
+      * Sets the gain level for a given audio device.
+      * @param audioDevice The audio device to set the gain level for.
+diff --git a/packages/InCallService/src/org/lineageos/mediatek/incallservice/VolumeChangeReceiver.java b/packages/InCallService/src/org/lineageos/mediatek/incallservice/VolumeChangeReceiver.java
+index a3353c9..73552f1 100644
+--- a/packages/InCallService/src/org/lineageos/mediatek/incallservice/VolumeChangeReceiver.java
++++ b/packages/InCallService/src/org/lineageos/mediatek/incallservice/VolumeChangeReceiver.java
+@@ -26,14 +26,22 @@ public class VolumeChangeReceiver extends BroadcastReceiver {
+     }
+ 
+     private void handleVolumeStateChange(Intent intent) {
++        if (AudioManager.STREAM_DEVICES_CHANGED_ACTION.equals(intent.getAction())
++                && mAudioManager.getMode() != AudioManager.MODE_IN_CALL)
++            return;
++
+         if (intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_TYPE, -1) == AudioManager.STREAM_VOICE_CALL) {
+             AudioDeviceInfo callDevice = mAudioManager.getCommunicationDevice();
++            if (callDevice == null)
++                return;
+ 
+             int volumeIndex = intent.getIntExtra(AudioManager.EXTRA_VOLUME_STREAM_VALUE, -1);
+             if (volumeIndex == -1)
+                 volumeIndex = mAudioManager.getStreamVolume(AudioManager.STREAM_VOICE_CALL);
+ 
+-            GainUtils.setGainLevel(callDevice.getPort().type(), volumeIndex, AudioSystem.STREAM_VOICE_CALL);
++            GainUtils.setGainLevel(callDevice.getPort().type(),
++                                   GainUtils.getGainIndex(mAudioManager, volumeIndex),
++                                   AudioSystem.STREAM_VOICE_CALL);
+         }
+     }
+ 
+diff --git a/packages/InCallService/src/org/lineageos/mediatek/incallservice/VolumeChangeService.java b/packages/InCallService/src/org/lineageos/mediatek/incallservice/VolumeChangeService.java
+index 65bf55b..cfc383f 100644
+--- a/packages/InCallService/src/org/lineageos/mediatek/incallservice/VolumeChangeService.java
++++ b/packages/InCallService/src/org/lineageos/mediatek/incallservice/VolumeChangeService.java
+@@ -47,8 +47,10 @@ public class VolumeChangeService extends Service {
+ 
+         Log.i(LOG_TAG, "Service is starting...");
+ 
+-        this.registerReceiver(mVolumeChangeReceiver,
+-                               new IntentFilter(AudioManager.VOLUME_CHANGED_ACTION));
++        // The HAL keeps one gain level for all devices, set it again when the device changes
++        IntentFilter filter = new IntentFilter(AudioManager.VOLUME_CHANGED_ACTION);
++        filter.addAction(AudioManager.STREAM_DEVICES_CHANGED_ACTION);
++        this.registerReceiver(mVolumeChangeReceiver, filter);
+ 
+         telephonyManager.registerTelephonyCallback(getMainExecutor(), mCallStateListener);
+ 
+-- 
+2.48.1
+

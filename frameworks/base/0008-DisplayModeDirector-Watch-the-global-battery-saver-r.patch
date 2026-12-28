@@ -1,0 +1,31 @@
+From 73efe5325b3e7a3bf6bff3e3e9601ed1dca7cf2e Mon Sep 17 00:00:00 2001
+From: akifakif32 <mhmtkfdrn@gmail.com>
+Date: Fri, 25 Dec 2026 03:25:32 +0300
+Subject: [PATCH] DisplayModeDirector: Watch the global battery saver rate
+ setting
+
+Settings writes the "60 Hz in battery saver" switch to Settings.Global,
+the observer listened to Settings.System. Turning the switch off while
+battery saver was on left the display at 60 Hz until the next toggle.
+
+Assisted-by: LLM
+---
+ .../com/android/server/display/mode/DisplayModeDirector.java    | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
+index f68f073..e7f2ed6 100644
+--- a/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
++++ b/services/core/java/com/android/server/display/mode/DisplayModeDirector.java
+@@ -1046,7 +1046,7 @@ public class DisplayModeDirector {
+         private final Uri mMatchContentFrameRateSetting =
+                 Settings.Secure.getUriFor(Settings.Secure.MATCH_CONTENT_FRAME_RATE);
+         private final Uri mLowPowerRefreshRateSetting =
+-                Settings.System.getUriFor(Settings.System.LOW_POWER_REFRESH_RATE);
++                Settings.Global.getUriFor(Settings.Global.LOW_POWER_REFRESH_RATE);
+ 
+         private final Context mContext;
+         private final Handler mHandler;
+-- 
+2.48.1
+

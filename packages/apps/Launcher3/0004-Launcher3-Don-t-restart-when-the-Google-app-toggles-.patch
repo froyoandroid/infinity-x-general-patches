@@ -1,0 +1,105 @@
+From 8fa640e8158aba033ee600a688846868f3e6e383 Mon Sep 17 00:00:00 2001
+From: akifakif32 <mhmtkfdrn@gmail.com>
+Date: Tue, 22 Dec 2026 04:13:32 +0300
+Subject: [PATCH] Launcher3: Don't restart when the Google app toggles a
+ component
+
+The system reports the same package change for an update and for a
+component that an app enables or disables by itself. The Google app does
+the latter, and the launcher closed while it was in use. Restart only
+when the app was installed, updated or enabled.
+
+Assisted-by: LLM
+---
+ .../launcher3/model/ModelInitializer.kt       |  1 +
+ .../model/tasks/PackageUpdatedTask.java       | 31 +++++++++++++++----
+ 2 files changed, 26 insertions(+), 6 deletions(-)
+
+diff --git a/src/com/android/launcher3/model/ModelInitializer.kt b/src/com/android/launcher3/model/ModelInitializer.kt
+index 04d38e055..ea0941a03 100644
+--- a/src/com/android/launcher3/model/ModelInitializer.kt
++++ b/src/com/android/launcher3/model/ModelInitializer.kt
+@@ -99,6 +99,7 @@ constructor(
+         val launcherApps = context.getSystemService(LauncherApps::class.java)!!
+         // TODO: remove logging after b/425319508
+         FileLog.d(TAG, "registering modelCallbacks for LauncherApps")
++        MODEL_EXECUTOR.execute { PackageUpdatedTask.refreshGsaUpdateTime(context) }
+         launcherApps.registerCallback(modelCallbacks, MODEL_EXECUTOR.handler)
+         lifeCycle.addCloseable {
+             // TODO: remove logging after b/425319508
+diff --git a/src/com/android/launcher3/model/tasks/PackageUpdatedTask.java b/src/com/android/launcher3/model/tasks/PackageUpdatedTask.java
+index 08b896ed2..6879a6bc7 100644
+--- a/src/com/android/launcher3/model/tasks/PackageUpdatedTask.java
++++ b/src/com/android/launcher3/model/tasks/PackageUpdatedTask.java
+@@ -26,6 +26,8 @@ import android.content.ComponentName;
+ import android.content.Context;
+ import android.content.pm.LauncherActivityInfo;
+ import android.content.pm.LauncherApps;
++import android.content.pm.PackageInfo;
++import android.content.pm.PackageManager.NameNotFoundException;
+ import android.content.pm.ShortcutInfo;
+ import android.os.UserHandle;
+ import android.widget.Toast;
+@@ -68,6 +70,9 @@ public class PackageUpdatedTask implements ModelUpdateTask {
+     public static final boolean OP_ADD = false;
+     public static final boolean OP_UPDATE = true;
+ 
++    /** When the Google app was last updated as far as this process knows, 0 if it isn't usable */
++    private static long sGsaUpdateTime;
++
+     private final boolean mIsUpdate;
+ 
+     @NonNull
+@@ -88,6 +93,8 @@ public class PackageUpdatedTask implements ModelUpdateTask {
+             @NonNull AllAppsList appsList) {
+         final Context context = taskController.getContext();
+         final IconCache iconCache = taskController.getIconCache();
++        final boolean needsRestart =
++                mPackages.contains(Utilities.GSA_PACKAGE) && refreshGsaUpdateTime(context);
+ 
+         if (mIsUpdate) {
+             // Mark disabled packages in the broadcast to be removed
+@@ -101,14 +108,10 @@ public class PackageUpdatedTask implements ModelUpdateTask {
+             }
+         }
+ 
+-        boolean needsRestart = false;
+         final HashMap<String, List<LauncherActivityInfo>> activitiesLists = new HashMap<>();
+         for (String packageName : mPackages) {
+             iconCache.updateIconsForPkg(packageName, mUser);
+             activitiesLists.put(packageName, appsList.updatePackage(context, packageName, mUser));
+-            if (isTargetPackage(packageName)) {
+-                needsRestart = true;
+-            }
+         }
+ 
+         taskController.bindApplicationsIfNeeded();
+@@ -241,7 +244,23 @@ public class PackageUpdatedTask implements ModelUpdateTask {
+         }
+     }
+ 
+-    private boolean isTargetPackage(String packageName) {
+-        return packageName.equals(Utilities.GSA_PACKAGE);
++    /**
++     * Returns whether the Google app was installed, updated or enabled since the last call. A
++     * package also counts as changed when it only toggles one of its own components, which the
++     * Google app does by itself.
++     */
++    public static boolean refreshGsaUpdateTime(Context context) {
++        long updateTime = 0;
++        try {
++            PackageInfo info = context.getPackageManager().getPackageInfo(Utilities.GSA_PACKAGE, 0);
++            if (info.applicationInfo.enabled) {
++                updateTime = info.lastUpdateTime;
++            }
++        } catch (NameNotFoundException e) {
++            // Not installed
++        }
++        final boolean updated = updateTime != 0 && updateTime != sGsaUpdateTime;
++        sGsaUpdateTime = updateTime;
++        return updated;
+     }
+ }
+-- 
+2.48.1
+

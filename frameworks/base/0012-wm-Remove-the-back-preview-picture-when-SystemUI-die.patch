@@ -1,0 +1,46 @@
+From 3ed4a9e4977badf90e3a62328f62af1e250c77ae Mon Sep 17 00:00:00 2001
+From: akifakif32 <mhmtkfdrn@gmail.com>
+Date: Sat, 26 Dec 2026 15:26:37 +0300
+Subject: [PATCH] wm: Remove the back preview picture when SystemUI dies
+
+SystemUI fades out and removes the picture of the previous page that a back
+gesture shows. The Infinity Suite pages that restart SystemUI could kill it
+in between. SurfaceFlinger keeps a layer whose parent is alive, so the still
+picture covered the page until it was closed. Remove it from here as well.
+
+Assisted-by: LLM
+---
+ .../android/server/wm/BackNavigationController.java    | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/services/core/java/com/android/server/wm/BackNavigationController.java b/services/core/java/com/android/server/wm/BackNavigationController.java
+index c0c0700..9381ddd 100644
+--- a/services/core/java/com/android/server/wm/BackNavigationController.java
++++ b/services/core/java/com/android/server/wm/BackNavigationController.java
+@@ -84,6 +84,8 @@ import java.util.Objects;
+  */
+ class BackNavigationController {
+     private static final String TAG = "CoreBackPreview";
++    // Longer than shell needs to remove a starting surface, waiting for the IME included.
++    private static final long STARTING_SURFACE_REMOVE_TIMEOUT = 2000;
+     private WindowManagerService mWindowManagerService;
+     private boolean mBackAnimationInProgress;
+     private @BackNavigationInfo.BackTargetType int mLastBackType;
+@@ -1750,7 +1752,13 @@ class BackNavigationController {
+                 mRequestedStartingSurfaceId = INVALID_TASK_ID;
+                 mHasImeSurface = false;
+                 if (mStartingSurface != null && mStartingSurface.isValid()) {
+-                    mStartingSurface.release();
++                    // Shell fades the surface out and removes it. If SystemUI dies before that,
++                    // SurfaceFlinger keeps it as a child of the opening target and a still picture
++                    // covers the page until it is closed, so make sure that it is removed.
++                    final WindowManagerService wmService = mAdaptors[0].mTarget.mWmService;
++                    final SurfaceControl startingSurface = mStartingSurface;
++                    wmService.mH.postDelayed(() -> wmService.mTransactionFactory.get()
++                            .remove(startingSurface).apply(), STARTING_SURFACE_REMOVE_TIMEOUT);
+                     mStartingSurface = null;
+                 }
+             }
+-- 
+2.48.1
+

@@ -1,0 +1,33 @@
+From 6c3b02ccb5811e7e7b15621e0cef10d225fbd051 Mon Sep 17 00:00:00 2001
+From: akifakif32 <mhmtkfdrn@gmail.com>
+Date: Sat, 26 Dec 2026 09:06:18 +0300
+Subject: [PATCH] Looper: Look for an interrupt before asking for the compat
+ change
+
+LOOPER_CLEARS_THREAD_INTERRUPTED was checked after every message, which
+took 5% of SystemUI's main thread. There is nothing to clear unless the
+thread is interrupted, so look at that first.
+
+Assisted-by: LLM
+---
+ core/java/android/os/Looper.java | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/core/java/android/os/Looper.java b/core/java/android/os/Looper.java
+index 14617aa..0aa68e3 100644
+--- a/core/java/android/os/Looper.java
++++ b/core/java/android/os/Looper.java
+@@ -294,7 +294,9 @@ public final class Looper {
+         }
+         try {
+             msg.target.dispatchMessage(msg);
+-            if (isLooperClearsThreadInterruptedEnabled()) {
++            // Check the thread first, the compat check is slow and this runs for every message.
++            if (Thread.currentThread().isInterrupted()
++                    && isLooperClearsThreadInterruptedEnabled()) {
+                 // Clear the interrupted state of the thread after dispatching the message.
+                 // This ensures that a new message dispatch starts with a clean interrupted state.
+                 Thread.interrupted();
+-- 
+2.48.1
+

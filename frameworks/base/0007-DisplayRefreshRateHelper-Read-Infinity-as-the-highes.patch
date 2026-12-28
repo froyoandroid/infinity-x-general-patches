@@ -1,0 +1,36 @@
+From 8a51f0626ba091100f79e129efd70eda076a0771 Mon Sep 17 00:00:00 2001
+From: akifakif32 <mhmtkfdrn@gmail.com>
+Date: Fri, 25 Dec 2026 03:03:43 +0300
+Subject: [PATCH] DisplayRefreshRateHelper: Read Infinity as the highest rate
+
+Android stores Infinity in these settings for the highest refresh rate.
+The cast turned it into a number no display supports, so Settings and the
+tile showed a minimum of 60 Hz while the display was fixed at 120 Hz.
+
+Assisted-by: LLM
+---
+ .../internal/util/neoteric/DisplayRefreshRateHelper.java   | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/core/java/com/android/internal/util/neoteric/DisplayRefreshRateHelper.java b/core/java/com/android/internal/util/neoteric/DisplayRefreshRateHelper.java
+index b73be72..3a00308 100644
+--- a/core/java/com/android/internal/util/neoteric/DisplayRefreshRateHelper.java
++++ b/core/java/com/android/internal/util/neoteric/DisplayRefreshRateHelper.java
+@@ -59,8 +59,13 @@ public class DisplayRefreshRateHelper {
+     public int getMinimumRefreshRate() {
+         final float defaultRefreshRate = mRefreshRateList.size() != 0
+                 ? (float) mRefreshRateList.get(0) : DEFAULT_REFRESH_RATE;
+-        final int ret = (int) Settings.System.getFloatForUser(mContext.getContentResolver(),
++        final float refreshRate = Settings.System.getFloatForUser(mContext.getContentResolver(),
+                 MIN_REFRESH_RATE, defaultRefreshRate, UserHandle.USER_SYSTEM);
++        if (Float.isInfinite(refreshRate) && mRefreshRateList.size() != 0) {
++            // Infinity means that we want the highest possible refresh rate
++            return mRefreshRateList.get(mRefreshRateList.size() - 1);
++        }
++        final int ret = (int) refreshRate;
+         if (mRefreshRateList.size() != 0 && !mRefreshRateList.contains(ret)) {
+             return mRefreshRateList.get(0);
+         }
+-- 
+2.48.1
+

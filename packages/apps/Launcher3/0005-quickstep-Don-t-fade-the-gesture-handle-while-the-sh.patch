@@ -1,0 +1,57 @@
+From 9cf23d488853002a7c40580c486a959a8249d3a0 Mon Sep 17 00:00:00 2001
+From: akifakif32 <mhmtkfdrn@gmail.com>
+Date: Sun, 27 Dec 2026 05:39:20 +0300
+Subject: [PATCH] quickstep: Don't fade the gesture handle while the shade
+ moves
+
+When the shade covers a dark wallpaper the handle turns dark, and that fade
+draws 15 extra frames while the shade is opening and again while it closes.
+Change the color in one frame when the shade is visible.
+
+Assisted-by: LLM
+---
+ .../launcher3/taskbar/StashedHandleViewController.java     | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/quickstep/src/com/android/launcher3/taskbar/StashedHandleViewController.java b/quickstep/src/com/android/launcher3/taskbar/StashedHandleViewController.java
+index a58504c44..fb3a84211 100644
+--- a/quickstep/src/com/android/launcher3/taskbar/StashedHandleViewController.java
++++ b/quickstep/src/com/android/launcher3/taskbar/StashedHandleViewController.java
+@@ -27,6 +27,7 @@ import static com.android.launcher3.taskbar.Utilities.getShapedTaskbarRadius;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_BOUNCER_SHOWING;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_DEVICE_DOZING;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_NAV_BAR_HIDDEN;
++import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_NOTIFICATION_PANEL_VISIBLE;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING_OCCLUDED;
+ 
+@@ -129,6 +130,7 @@ public class StashedHandleViewController implements TaskbarControllers.LoggableT
+     private boolean mIsLumaSamplingEnabled;
+     private boolean mIsAppTransitionPending;
+     private boolean mTaskbarHidden;
++    private boolean mIsShadeVisible;
+ 
+     private float mTranslationYForSwipe;
+     private float mTranslationYForStash;
+@@ -316,7 +318,9 @@ public class StashedHandleViewController implements TaskbarControllers.LoggableT
+                 new RegionSamplingHelper.SamplingCallback() {
+                     @Override
+                     public void onRegionDarknessChanged(boolean isRegionDark) {
+-                        mStashedHandleView.updateHandleColor(isRegionDark, true /* animate */);
++                        // The shade needs every frame while it moves, don't fade under it.
++                        mStashedHandleView.updateHandleColor(isRegionDark,
++                                !mIsShadeVisible /* animate */);
+                         mPrefs.put(STASHED_HANDLE_REGION_IS_DARK, isRegionDark);
+                     }
+ 
+@@ -467,6 +471,7 @@ public class StashedHandleViewController implements TaskbarControllers.LoggableT
+ 
+     public void updateStateForSysuiFlags(@SystemUiStateFlags long systemUiStateFlags) {
+         mTaskbarHidden = (systemUiStateFlags & SYSUI_STATE_NAV_BAR_HIDDEN) != 0;
++        mIsShadeVisible = (systemUiStateFlags & SYSUI_STATE_NOTIFICATION_PANEL_VISIBLE) != 0;
+         boolean isKeyguardShowing =
+             (systemUiStateFlags & SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING) != 0;
+         boolean isKeyguardOccluded =
+-- 
+2.48.1
+

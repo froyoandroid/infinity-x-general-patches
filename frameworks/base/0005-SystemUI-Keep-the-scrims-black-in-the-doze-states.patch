@@ -1,0 +1,59 @@
+From e454a6453d72a6501ae9c41f44a2c23bafe9fef3 Mon Sep 17 00:00:00 2001
+From: akifakif32 <mhmtkfdrn@gmail.com>
+Date: Tue, 22 Dec 2026 15:18:11 +0300
+Subject: [PATCH] SystemUI: Keep the scrims black in the doze states
+
+shade_scrim_background_dark is transparent here, so the tint of these
+states shows the main color of the theme instead of black. The animations
+use black already, but a theme update while dozing sets the tint without
+one: once the AOD setting had been turned off as well, the panel showed a
+full screen of the light theme color.
+
+Assisted-by: LLM
+---
+ .../android/systemui/statusbar/phone/ScrimState.java | 12 ++++++------
+ 1 file changed, 6 insertions(+), 6 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimState.java b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimState.java
+index caaef9a..69484c5 100644
+--- a/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimState.java
++++ b/packages/SystemUI/src/com/android/systemui/statusbar/phone/ScrimState.java
+@@ -46,8 +46,8 @@ public enum ScrimState {
+     OFF {
+         @Override
+         public void prepare(ScrimState previousState) {
+-            mFrontTint = mBackgroundColor;
+-            mBehindTint = mBackgroundColor;
++            mFrontTint = Color.BLACK;
++            mBehindTint = Color.BLACK;
+ 
+             mFrontAlpha = 1f;
+             mBehindAlpha = 1f;
+@@ -261,11 +261,11 @@ public enum ScrimState {
+             final boolean isDocked = mDockManager.isDocked();
+             mBlankScreen = mDisplayRequiresBlanking;
+ 
+-            mFrontTint = mBackgroundColor;
++            mFrontTint = Color.BLACK;
+             mFrontAlpha = (alwaysOnEnabled || isDocked || quickPickupEnabled)
+                     ? mAodFrontScrimAlpha : 1f;
+ 
+-            mBehindTint = mBackgroundColor;
++            mBehindTint = Color.BLACK;
+             mBehindAlpha = ScrimController.TRANSPARENT;
+ 
+             mAnimationDuration = ScrimController.ANIMATION_DURATION_LONG;
+@@ -298,8 +298,8 @@ public enum ScrimState {
+         @Override
+         public void prepare(ScrimState previousState) {
+             mFrontAlpha = mAodFrontScrimAlpha;
+-            mBehindTint = mBackgroundColor;
+-            mFrontTint = mBackgroundColor;
++            mBehindTint = Color.BLACK;
++            mFrontTint = Color.BLACK;
+             mBlankScreen = mDisplayRequiresBlanking;
+             mAnimationDuration = mWakeLockScreenSensorActive
+                     ? ScrimController.ANIMATION_DURATION_LONG : ScrimController.ANIMATION_DURATION;
+-- 
+2.48.1
+

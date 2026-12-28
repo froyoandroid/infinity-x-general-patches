@@ -1,0 +1,142 @@
+From 9dfe6022eeb8c82378d318f2836e657d9cf768f8 Mon Sep 17 00:00:00 2001
+From: akifakif32 <mhmtkfdrn@gmail.com>
+Date: Fri, 25 Dec 2026 00:45:09 +0300
+Subject: [PATCH] SystemUI: Let the always-on display draw in DOZE_SUSPEND
+
+The display may drop the frames it gets in DOZE_SUSPEND, so the clock
+froze on devices that use it. Hold a draw wake lock while the always-on
+display draws, PowerManager keeps the display in DOZE meanwhile.
+
+Assisted-by: LLM
+---
+ .../systemui/doze/DozeDrawWakeLock.java       | 89 +++++++++++++++++++
+ .../systemui/doze/dagger/DozeModule.java      |  3 +
+ 2 files changed, 92 insertions(+)
+ create mode 100644 packages/SystemUI/src/com/android/systemui/doze/DozeDrawWakeLock.java
+
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/DozeDrawWakeLock.java b/packages/SystemUI/src/com/android/systemui/doze/DozeDrawWakeLock.java
+new file mode 100644
+index 0000000..976f0b4
+--- /dev/null
++++ b/packages/SystemUI/src/com/android/systemui/doze/DozeDrawWakeLock.java
+@@ -0,0 +1,89 @@
++/*
++ * Copyright (C) 2026 Project Infinity X
++ *
++ * Licensed under the Apache License, Version 2.0 (the "License");
++ * you may not use this file except in compliance with the License.
++ * You may obtain a copy of the License at
++ *
++ *      http://www.apache.org/licenses/LICENSE-2.0
++ *
++ * Unless required by applicable law or agreed to in writing, software
++ * distributed under the License is distributed on an "AS IS" BASIS,
++ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++ * See the License for the specific language governing permissions and
++ * limitations under the License.
++ */
++
++package com.android.systemui.doze;
++
++import android.os.PowerManager;
++import android.view.ViewTreeObserver;
++
++import com.android.systemui.doze.dagger.DozeScope;
++import com.android.systemui.shade.NotificationShadeWindowView;
++import com.android.systemui.statusbar.phone.DozeParameters;
++
++import javax.inject.Inject;
++
++/**
++ * Holds a draw wake lock while the always-on display draws. The display may drop frames in
++ * {@link android.view.Display#STATE_DOZE_SUSPEND}, so PowerManager keeps it in
++ * {@link android.view.Display#STATE_DOZE} for as long as the lock is held.
++ */
++@DozeScope
++public class DozeDrawWakeLock implements DozeMachine.Part {
++
++    /** Enough for a frame to reach the display on a device that just woke up to draw it. */
++    private static final long TIMEOUT_MILLIS = 500;
++
++    private final NotificationShadeWindowView mView;
++    private final PowerManager.WakeLock mWakeLock;
++    private final boolean mDozeSuspendSupported;
++    private final ViewTreeObserver.OnDrawListener mOnDrawListener = this::acquire;
++
++    private boolean mListening;
++
++    @Inject
++    public DozeDrawWakeLock(PowerManager powerManager, DozeParameters dozeParameters,
++            NotificationShadeWindowView view) {
++        mView = view;
++        mWakeLock = powerManager.newWakeLock(PowerManager.DRAW_WAKE_LOCK, "SysUI:DozeDraw");
++        mWakeLock.setReferenceCounted(false);
++        mDozeSuspendSupported = dozeParameters.getDozeSuspendDisplayStateSupported();
++    }
++
++    @Override
++    public void transitionTo(DozeMachine.State oldState, DozeMachine.State newState) {
++        if (!mDozeSuspendSupported) {
++            return;
++        }
++        final boolean suspended = newState == DozeMachine.State.DOZE_AOD
++                || newState == DozeMachine.State.DOZE_AOD_PAUSING;
++        if (suspended) {
++            // A display that turns on needs a frame, even when nothing is drawn again.
++            acquire();
++        }
++        setListening(suspended);
++    }
++
++    @Override
++    public void destroy() {
++        setListening(false);
++    }
++
++    private void acquire() {
++        mWakeLock.acquire(TIMEOUT_MILLIS);
++    }
++
++    private void setListening(boolean listening) {
++        if (mListening == listening) {
++            return;
++        }
++        mListening = listening;
++        if (listening) {
++            mView.getViewTreeObserver().addOnDrawListener(mOnDrawListener);
++        } else {
++            mView.getViewTreeObserver().removeOnDrawListener(mOnDrawListener);
++        }
++    }
++}
+diff --git a/packages/SystemUI/src/com/android/systemui/doze/dagger/DozeModule.java b/packages/SystemUI/src/com/android/systemui/doze/dagger/DozeModule.java
+index d3009ad..ee6e9ab 100644
+--- a/packages/SystemUI/src/com/android/systemui/doze/dagger/DozeModule.java
++++ b/packages/SystemUI/src/com/android/systemui/doze/dagger/DozeModule.java
+@@ -20,6 +20,7 @@ import com.android.systemui.Flags;
+ import com.android.systemui.doze.DozeAuthRemover;
+ import com.android.systemui.doze.DozeBrightnessHostForwarder;
+ import com.android.systemui.doze.DozeDockHandler;
++import com.android.systemui.doze.DozeDrawWakeLock;
+ import com.android.systemui.doze.DozeFalsingManagerAdapter;
+ import com.android.systemui.doze.DozeHost;
+ import com.android.systemui.doze.DozeMachine;
+@@ -73,6 +74,7 @@ public abstract class DozeModule {
+     static DozeMachine.Part[] providesDozeMachineParts(DozePauser dozePauser,
+             DozeFalsingManagerAdapter dozeFalsingManagerAdapter, DozeTriggers dozeTriggers,
+             DozeUi dozeUi, DozeScreenOffPeekController dozeScreenOffPeekController,
++            DozeDrawWakeLock dozeDrawWakeLock,
+             DozeScreenState dozeScreenState,
+             DozeScreenBrightness dozeScreenBrightness, DozeWallpaperState dozeWallpaperState,
+             DozeDockHandler dozeDockHandler, DozeMinMode dozeMinMode,
+@@ -85,6 +87,7 @@ public abstract class DozeModule {
+         parts.add(dozeTriggers);
+         parts.add(dozeUi);
+         parts.add(dozeScreenBrightness);
++        parts.add(dozeDrawWakeLock);
+         parts.add(dozeScreenState);
+         parts.add(dozeWallpaperState);
+         parts.add(dozeDockHandler);
+-- 
+2.48.1
+
